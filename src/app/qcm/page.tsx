@@ -87,6 +87,7 @@ export default function QcmPage() {
     <PageShell title="QCM & examens" subtitle="Entraînement et sessions surveillées" back={false}>
       <section className="mp-card p-4">
         <h2 className="text-sm font-bold">Examen blanc chronométré</h2>
+        <p className="mt-1 text-xs text-mp-grey">Recommencez autant de fois que vous voulez : chaque examen blanc est un nouveau tirage.</p>
         <div className="mt-3 grid grid-cols-3 gap-3">
           <div>
             <label className="mp-label">Matière</label>
@@ -131,9 +132,16 @@ export default function QcmPage() {
                   </p>
                 </div>
                 {s.tentative?.statut === "TERMINE" ? (
-                  <Link href={`/qcm/surveille/${s.id}`} className="flex min-h-[44px] items-center rounded-lg bg-mp-bg px-3 text-xs font-bold text-mp-blue">
-                    Ma note : {String(s.tentative.noteSur20).replace(".", ",")}/20
-                  </Link>
+                  <div className="flex flex-col items-end">
+                    <Link href={`/qcm/surveille/${s.id}`} className="flex min-h-[44px] items-center rounded-lg bg-mp-bg px-3 text-xs font-bold text-mp-blue">
+                      Ma note : {String(s.tentative.noteSur20).replace(".", ",")}/20
+                    </Link>
+                    {s.statut !== "ACTIF" ? (
+                      <Link href={`/qcm/surveille/${s.id}`} className="flex min-h-[44px] items-center px-3 text-xs font-bold text-mp-blue">
+                        Refaire pour réviser
+                      </Link>
+                    ) : null}
+                  </div>
                 ) : s.ouvert ? (
                   <Link href={`/qcm/surveille/${s.id}`} className="flex min-h-[44px] items-center rounded-lg bg-mp-yellow px-3 text-xs font-bold uppercase">
                     {s.tentative ? "Reprendre" : "Entrer"}
@@ -141,7 +149,9 @@ export default function QcmPage() {
                 ) : s.statut === "ACTIF" ? (
                   <span className="text-xs text-mp-grey">Bientôt</span>
                 ) : (
-                  <span className="text-xs text-mp-grey">Clôturé</span>
+                  <Link href={`/qcm/surveille/${s.id}`} className="flex min-h-[44px] items-center rounded-lg bg-mp-bg px-3 text-xs font-bold text-mp-blue">
+                    Réviser
+                  </Link>
                 )}
               </li>
             ))}
@@ -174,7 +184,7 @@ export default function QcmPage() {
         <Info size={18} className="mt-0.5 text-mp-blue" />
         <p className="text-xs text-mp-grey">
           Contenu vérifié par l&apos;équipe pédagogique MEDIKO+. Les sessions surveillées n&apos;autorisent
-          qu&apos;une seule tentative et détectent les sorties d&apos;écran.
+          qu&apos;une seule tentative pour la note. Une fois le devoir clôturé, vous pouvez le refaire autant de fois que vous voulez pour réviser.
         </p>
       </section>
 

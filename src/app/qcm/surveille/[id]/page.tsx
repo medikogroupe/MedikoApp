@@ -33,6 +33,7 @@ export default async function QcmSurveillePage({ params }: { params: Promise<{ i
     );
   }
 
+  // Les révisions n'ont pas de lien avec la session : seules les tentatives officielles sont lues ici.
   const tentatives = await db
     .select()
     .from(qcmTentatives)
@@ -42,7 +43,7 @@ export default async function QcmSurveillePage({ params }: { params: Promise<{ i
   const etat = terminee ? "TERMINE" : enCours ? "EN_COURS" : "NOUVEAU";
 
   const ouverture = session.dateLancement.getTime() > Date.now() ? session.dateLancement : null;
-  const clos = session.statut !== "ACTIF" && etat !== "TERMINE";
+  const ferme = session.statut !== "ACTIF";
 
   return (
     <PageShell
@@ -50,9 +51,7 @@ export default async function QcmSurveillePage({ params }: { params: Promise<{ i
       subtitle={`${session.module} · ${session.dureeMinutes} min · 1 tentative`}
       nav={false}
     >
-      {clos ? (
-        <p className="mp-card p-4 text-sm text-mp-grey">Cette session est clôturée.</p>
-      ) : ouverture && etat === "NOUVEAU" ? (
+      {!ferme && ouverture && etat === "NOUVEAU" ? (
         <p className="mp-card p-4 text-sm text-mp-grey">
           Cette session ouvre le {ouverture.toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" })}.
         </p>
@@ -67,6 +66,7 @@ export default async function QcmSurveillePage({ params }: { params: Promise<{ i
           tentativeId={(terminee ?? enCours)?.id ?? null}
           filigrane={`${user.nomWhatsapp} ${user.numeroWhatsapp}`}
           antiTriche={session.antiTriche}
+          ferme={ferme}
         />
       )}
     </PageShell>

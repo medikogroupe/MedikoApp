@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Maximize2 } from "lucide-react";
+import { Loader2, Maximize2, RotateCcw } from "lucide-react";
 import QcmRunner from "@/components/QcmRunner";
 import QcmResultat from "@/components/qcm/QcmResultat";
 import type { Charge, ResultatFinal } from "@/components/qcm/types";
@@ -18,6 +18,7 @@ export default function SurveilleClient({
   tentativeId,
   filigrane,
   antiTriche = false,
+  ferme = false,
 }: {
   sessionId: string;
   dureeMinutes: number;
@@ -28,6 +29,7 @@ export default function SurveilleClient({
   tentativeId: string | null;
   filigrane: string;
   antiTriche?: boolean;
+  ferme?: boolean;
 }) {
   const [charge, setCharge] = useState<Charge | null>(null);
   const [correction, setCorrection] = useState<ResultatFinal | null>(null);
@@ -73,17 +75,63 @@ export default function SurveilleClient({
     setChargement(false);
   }
 
+  /** Refaire le devoir pour s'exercer : sans surveillance, sans effet sur la note officielle. */
+  async function reviser() {
+    setChargement(true);
+    setErreur("");
+    const res = await fetch("/api/qcm/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, revision: true }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) setCharge(data as Charge);
+    else setErreur(data.error ?? "Impossible de lancer la révision.");
+    setChargement(false);
+  }
+
+  const blocRevision = (
+    <section className="mp-card mt-4 p-4">
+      <h2 className="text-sm font-bold">Réviser ce devoir</h2>
+      {ferme ? (
+        <>
+          <p className="mt-1 text-xs text-mp-grey">
+            Refaites ce devoir autant de fois que vous voulez pour vous exercer. Les questions sont mélangées et la correction
+            s&apos;affiche à la fin. Une révision ne modifie pas votre note officielle et n&apos;est pas comptée dans les résultats du devoir.
+          </p>
+          {erreur ? <p className="mt-2 text-xs font-semibold text-red-700">{erreur}</p> : null}
+          <button type="button" className="mp-btn-yellow mt-3" onClick={reviser} disabled={chargement}>
+            {chargement ? <Loader2 size={16} className="animate-spin" /> : <RotateCcw size={16} />} Refaire pour réviser
+          </button>
+        </>
+      ) : (
+        <p className="mt-1 text-xs text-mp-grey">
+          La révision sera disponible quand l&apos;enseignant aura clôturé ce devoir, pour ne pas donner les réponses à ceux qui
+          composent encore.
+        </p>
+      )}
+    </section>
+  );
+
   return (
     <div ref={conteneur} className="mp-plein bg-mp-bg">
       <style>{`.mp-plein:fullscreen{overflow-y:auto;height:100%}.mp-plein:-webkit-full-screen{overflow-y:auto;height:100%}`}</style>
-      {correction ? (
-        <QcmResultat data={correction} filigrane={filigrane} antiTriche={antiTriche} />
-      ) : charge ? (
-        <QcmRunner charge={charge} antiTriche={antiTriche} />
+      {charge ? (
+        <QcmRunner charge={charge} antiTriche={antiTriche} onClose={() => setCharge(null)} />
+      ) : correction ? (
+        <>
+          <QcmResultat data={correction} filigrane={filigrane} antiTriche={antiTriche} />
+          {blocRevision}
+        </>
       ) : etat === "TERMINE" && chargement ? (
         <p className="mp-card flex items-center gap-2 p-4 text-sm text-mp-grey">
           <Loader2 size={16} className="animate-spin" /> Chargement de votre correction...
         </p>
+      ) : ferme ? (
+        <>
+          <p className="mp-card p-4 text-sm text-mp-grey">Ce devoir est clôturé : il n&apos;est plus possible de composer pour une note.</p>
+          {blocRevision}
+        </>
       ) : (
         <section className="mp-card p-4">
           <h2 className="text-sm font-bold">Règles de la session surveillée</h2>
@@ -102,9 +150,9 @@ export default function SurveilleClient({
             </li>
             <li>Vos réponses sont sauvegardées automatiquement. Une question sans réponse vaut 0 point.</li>
             {antiTriche ? (
-              <li>Un filigrane (votre nom et un avis de contr&ocirc;le) est affich&eacute; sur tout le sujet : toute capture d&apos;&eacute;cran est tra&ccedil;able &agrave; votre nom. Le copier-coller est d&eacute;sactiv&eacute;.</li>
+              <li>Un filigrane (votre nom et un avis de contrôle) est affiché sur tout le sujet : toute capture d&apos;écran est traçable à votre nom. Le copier-coller est désactivé.</li>
             ) : null}
-            <li>Votre note s&apos;affiche d&egrave;s que vous avez rendu votre copie. La correction d&eacute;taill&eacute;e est publi&eacute;e &agrave; la cl&ocirc;ture du devoir.</li>
+            <li>Votre note s&apos;affiche dès que vous avez rendu votre copie. La correction détaillée est publiée à la clôture du devoir.</li>
             <li>
               Durée : {dureeMinutes} minutes · {nbQuestions} questions. Votre nom est affiché en filigrane sur chaque
               écran.

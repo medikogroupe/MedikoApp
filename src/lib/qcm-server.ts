@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { qcm, qcmAdmin, qcmTentatives, resultatsQcm } from "@/db/schema";
-import { noterTentative, type QuestionRow } from "@/lib/qcm";
+import { UUID_RE, noterTentative, type QuestionRow } from "@/lib/qcm";
 
 export type Tentative = typeof qcmTentatives.$inferSelect;
 
@@ -24,6 +24,21 @@ export const colonnesSession = {
   figeAt: qcmAdmin.figeAt,
   createdAt: qcmAdmin.createdAt,
 };
+
+/**
+ * Révision d'un devoir : une tentative de révision n'est pas rattachée à la session (qcmAdminId vide),
+ * elle n'apparaît donc ni dans les résultats du devoir ni dans la note officielle. Le lien avec le
+ * devoir est gardé par un repère « rev:<id de la session> » à la fin de questionIds. Les fonctions
+ * de chargement l'ignorent comme une question absente.
+ */
+export const PREFIXE_REVISION = "rev:";
+
+export function sessionDeRevision(ids: string[]): string | null {
+  const repere = ids.find((i) => i.startsWith(PREFIXE_REVISION));
+  const id = repere ? repere.slice(PREFIXE_REVISION.length) : "";
+  return UUID_RE.test(id) ? id : null;
+}
+
 /**
  * Fige le questionnaire au premier demarrage d'un etudiant : copie les questions de la Banque
  * dans qcm_admin.snapshot. Apres cela, une modification de la Banque ne change plus la session.
@@ -44,17 +59,19 @@ export async function figerQuestionnaire(sessionId: string): Promise<void> {
 export const GRACE_MS = 30_000;
 
 export async function chargerQuestions(ids: string[], qcmAdminId?: string | null): Promise<QuestionRow[]> {
-  if (qcmAdminId) {
-    const [s] = await db.select({ snapshot: qcmAdmin.snapshot }).from(qcmAdmin).where(eq(qcmAdmin.id, qcmAdminId)).limit(1);
+  const reels = ids.filter((i) => !i.startsWith(PREFIXE_REVISION));
+  const source = qcmAdminId ?? sessionDeRevision(ids);
+  if (source) {
+    const [s] = await db.select({ snapshot: qcmAdmin.snapshot }).from(qcmAdmin).where(eq(qcmAdmin.id, source)).limit(1);
     const gelees = (s?.snapshot as { questions?: Record<string, QuestionRow> } | undefined)?.questions;
     if (gelees && Object.keys(gelees).length > 0) {
-      return ids.map((id) => gelees[id]).filter((q): q is QuestionRow => Boolean(q));
+      return reels.map((id) => gelees[id]).filter((q): q is QuestionRow => Boolean(q));
     }
   }
-  if (ids.length === 0) return [];
-  const rows = await db.select().from(qcm).where(inArray(qcm.id, ids));
+  if (reels.length === 0) return [];
+  const rows = await db.select().from(qcm).where(inArray(qcm.id, reels));
   const parId = new Map(rows.map((r) => [r.id, r]));
-  return ids.map((id) => parId.get(id)).filter((q): q is QuestionRow => Boolean(q));
+  return reels.map((id) => parId.get(id)).filter((q): q is QuestionRow => Boolean(q));
 }
 
 /** Ne garde que les réponses aux questions de la tentative, sous forme d'entiers. */
@@ -140,7 +157,7 @@ export async function construireResultat(t: Tentative) {
   };
 }
 
-/** La correction detaillee d'un devoir n'est visible qu'une fois le devoir cloture. L'entrainement libre reste immediat. */
+/** La correction detaillee d'un devoir n'est visible qu'une fois le devoir cloture. L'entrainement libre et les revisions (possibles seulement apres cloture) restent immediats. */
 export async function correctionVisible(t: Tentative): Promise<boolean> {
   if (!t.qcmAdminId) return true;
   const [s] = await db.select({ statut: qcmAdmin.statut }).from(qcmAdmin).where(eq(qcmAdmin.id, t.qcmAdminId)).limit(1);
