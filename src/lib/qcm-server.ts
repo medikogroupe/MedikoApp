@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { qcm, qcmAdmin, qcmTentatives, resultatsQcm } from "@/db/schema";
+import { matieres, qcm, qcmAdmin, qcmTentatives, questionsGenerees, resultatsQcm } from "@/db/schema";
+import { retirerMarqueur } from "@/lib/generation";
 import { UUID_RE, noterTentative, type QuestionRow } from "@/lib/qcm";
 
 export type Tentative = typeof qcmTentatives.$inferSelect;
@@ -58,6 +59,46 @@ export async function figerQuestionnaire(sessionId: string): Promise<void> {
 /** Délai de grâce (réseau lent) après l'heure limite, en millisecondes. */
 export const GRACE_MS = 30_000;
 
+/**
+ * Questions validées par l'enseignant (table questions_generees) utilisées en entraînement libre.
+ * Elles sont repérées par « gen:<id> » dans questionIds et converties à la volée au format de la banque.
+ */
+export const PREFIXE_GENEREE = "gen:";
+
+type Generee = {
+  id: string;
+  type: string;
+  contexte: string;
+  question: string;
+  options: string[];
+  bonnesReponses: number[];
+  explication: string;
+  createdAt: Date;
+  matiere: string;
+};
+
+function depuisGeneree(g: Generee): QuestionRow {
+  const cas = g.type === "CAS" && g.contexte;
+  return {
+    id: PREFIXE_GENEREE + g.id,
+    matiere: g.matiere,
+    question: cas ? `${g.contexte}\n\n${g.question}` : g.question,
+    propositions: g.options,
+    bonneReponse: g.options[g.bonnesReponses[0]] ?? "",
+    explication: retirerMarqueur(g.explication),
+    niveau: "L1",
+    type: g.type === "QCM" ? "QCM" : "QCU",
+    bonnes: g.bonnesReponses,
+    points: 1,
+    penalite: 0,
+    mode: "TOUT_OU_RIEN",
+    imageId: null,
+    propositionsImages: [],
+    actif: true,
+    createdAt: g.createdAt,
+  } as QuestionRow;
+}
+
 export async function chargerQuestions(ids: string[], qcmAdminId?: string | null): Promise<QuestionRow[]> {
   const reels = ids.filter((i) => !i.startsWith(PREFIXE_REVISION));
   const source = qcmAdminId ?? sessionDeRevision(ids);
@@ -69,8 +110,35 @@ export async function chargerQuestions(ids: string[], qcmAdminId?: string | null
     }
   }
   if (reels.length === 0) return [];
-  const rows = await db.select().from(qcm).where(inArray(qcm.id, reels));
-  const parId = new Map(rows.map((r) => [r.id, r]));
+  const idsGeneres = reels.filter((i) => i.startsWith(PREFIXE_GENEREE)).map((i) => i.slice(PREFIXE_GENEREE.length)).filter((i) => UUID_RE.test(i));
+  const idsBanque = reels.filter((i) => !i.startsWith(PREFIXE_GENEREE));
+
+  const parId = new Map<string, QuestionRow>();
+  if (idsBanque.length > 0) {
+    const rows = await db.select().from(qcm).where(inArray(qcm.id, idsBanque));
+    rows.forEach((r) => parId.set(r.id, r));
+  }
+  if (idsGeneres.length > 0) {
+    const rows = await db
+      .select({
+        id: questionsGenerees.id,
+        type: questionsGenerees.type,
+        contexte: questionsGenerees.contexte,
+        question: questionsGenerees.question,
+        options: questionsGenerees.options,
+        bonnesReponses: questionsGenerees.bonnesReponses,
+        explication: questionsGenerees.explication,
+        createdAt: questionsGenerees.createdAt,
+        matiere: matieres.nom,
+      })
+      .from(questionsGenerees)
+      .innerJoin(matieres, eq(matieres.id, questionsGenerees.matiereId))
+      .where(inArray(questionsGenerees.id, idsGeneres));
+    rows.forEach((r) => {
+      const q = depuisGeneree(r);
+      parId.set(q.id, q);
+    });
+  }
   return reels.map((id) => parId.get(id)).filter((q): q is QuestionRow => Boolean(q));
 }
 
@@ -157,9 +225,7 @@ export async function construireResultat(t: Tentative) {
   };
 }
 
-/** La correction detaillee d'un devoir n'est visible qu'une fois le devoir cloture. L'entrainement libre et les revisions (possibles seulement apres cloture) restent immediats. */
-export async function correctionVisible(t: Tentative): Promise<boolean> {
-  if (!t.qcmAdminId) return true;
-  const [s] = await db.select({ statut: qcmAdmin.statut }).from(qcmAdmin).where(eq(qcmAdmin.id, t.qcmAdminId)).limit(1);
-  return !s || s.statut !== "ACTIF";
+/** La correction détaillée s'affiche dès que l'étudiant a rendu sa copie (devoirs, examens blancs et révisions). */
+export async function correctionVisible(_t: Tentative): Promise<boolean> {
+  return true;
 }

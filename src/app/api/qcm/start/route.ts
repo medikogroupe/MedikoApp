@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { qcm, qcmAdmin, qcmTentatives } from "@/db/schema";
+import { matieres, qcm, qcmAdmin, qcmTentatives, questionsGenerees } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { UUID_RE, melangerListe, questionPublique } from "@/lib/qcm";
-import { PREFIXE_REVISION, chargerQuestions, figerQuestionnaire, finaliser, sessionDeRevision, type Tentative } from "@/lib/qcm-server";
+import { empreinte } from "@/lib/generation";
+import { cle, nomsMasques } from "@/lib/matieres";
+import { PREFIXE_GENEREE, PREFIXE_REVISION, chargerQuestions, figerQuestionnaire, finaliser, sessionDeRevision, type Tentative } from "@/lib/qcm-server";
 import { ensureSeed } from "@/lib/seed";
 import { indexSections, ordonnerParSections } from "@/lib/devoir";
 
@@ -32,7 +34,7 @@ function charge(t: Tentative, questions: Awaited<ReturnType<typeof chargerQuesti
  * avant la fin : l'étudiant reçoit uniquement les énoncés, les propositions et le barème.
  *
  * Corps : { sessionId? } pour un devoir, { sessionId, revision: true } pour le refaire en révision
- * (possible seulement une fois le devoir clôturé, sans effet sur la note officielle),
+ * (possible dès que la copie est rendue, ou une fois le devoir clôturé ; sans effet sur la note officielle),
  * ou { matiere, nb, duree } pour un examen blanc.
  */
 export async function POST(request: Request) {
@@ -80,10 +82,15 @@ export async function POST(request: Request) {
     if (!session) return NextResponse.json({ error: "Session introuvable." }, { status: 404 });
     if (revision) {
       if (session.statut === "ACTIF") {
-        return NextResponse.json(
-          { error: "La révision sera disponible une fois le devoir clôturé par l'enseignant." },
-          { status: 403 },
-        );
+        // Devoir encore ouvert : seul celui qui a déjà rendu sa copie peut le refaire.
+        const [rendue] = await db
+          .select({ id: qcmTentatives.id })
+          .from(qcmTentatives)
+          .where(and(eq(qcmTentatives.userId, user.id), eq(qcmTentatives.qcmAdminId, session.id), eq(qcmTentatives.statut, "TERMINE")))
+          .limit(1);
+        if (!rendue) {
+          return NextResponse.json({ error: "Rendez d'abord votre copie : la révision sera ensuite disponible." }, { status: 403 });
+        }
       }
     } else {
       if (session.statut !== "ACTIF") return NextResponse.json({ error: "Cette session est clôturée." }, { status: 403 });
@@ -161,20 +168,54 @@ export async function POST(request: Request) {
     return NextResponse.json(charge(t, questions, melanger, revision ? 0 : session.sortiesMax, filigrane, session.sections));
   }
 
-  // Entraînement libre
-  const matiere = String(body.matiere ?? "toutes");
+  // Entraînement libre : questions de la banque ET questions validées par l'enseignant, selon la filière.
+  const matiere = String(body.matiere ?? "toutes").trim();
+  const toutes = matiere === "" || matiere === "toutes";
   const nb = Math.min(Math.max(Number(body.nb) || 10, 1), 50);
   const duree = Math.min(Math.max(Number(body.duree) || 15, 1), 180);
-  const filtre = matiere !== "toutes" ? and(eq(qcm.actif, true), eq(qcm.matiere, matiere)) : eq(qcm.actif, true);
-  const rows = await db.select({ id: qcm.id }).from(qcm).where(filtre).orderBy(sql`random()`).limit(nb);
-  if (rows.length === 0) return NextResponse.json({ error: "Aucune question disponible pour cette sélection." }, { status: 404 });
-  const ids = rows.map((r) => r.id);
+  const masquees = await nomsMasques(user.filiere);
+  if (!toutes && masquees.has(cle(matiere))) {
+    return NextResponse.json({ error: "Cette matière n'est pas disponible pour votre filière." }, { status: 403 });
+  }
+  const cible = matiere.toLowerCase();
+  const banque = await db
+    .select({ id: qcm.id, question: qcm.question, matiere: qcm.matiere })
+    .from(qcm)
+    .where(toutes ? eq(qcm.actif, true) : and(eq(qcm.actif, true), sql`lower(trim(${qcm.matiere})) = ${cible}`))
+    .limit(4000);
+  const generees = await db
+    .select({ id: questionsGenerees.id, question: questionsGenerees.question, matiere: matieres.nom })
+    .from(questionsGenerees)
+    .innerJoin(matieres, eq(matieres.id, questionsGenerees.matiereId))
+    .where(
+      toutes
+        ? and(eq(questionsGenerees.statut, "VALIDE"), eq(matieres.estActif, true))
+        : and(eq(questionsGenerees.statut, "VALIDE"), eq(matieres.estActif, true), sql`lower(trim(${matieres.nom})) = ${cible}`),
+    )
+    .limit(4000);
+
+  // Tirage au hasard sans doublon d'énoncé (une même question peut exister dans les deux sources).
+  const candidates = melangerListe([
+    ...banque.map((b) => ({ id: b.id, question: b.question, matiere: b.matiere ?? "" })),
+    ...generees.map((g) => ({ id: PREFIXE_GENEREE + g.id, question: g.question, matiere: g.matiere })),
+  ]);
+  const vues = new Set<string>();
+  const ids: string[] = [];
+  for (const c of candidates) {
+    if (masquees.has(cle(c.matiere))) continue;
+    const empreinteQuestion = empreinte(c.question).norm;
+    if (vues.has(empreinteQuestion)) continue;
+    vues.add(empreinteQuestion);
+    ids.push(c.id);
+    if (ids.length >= nb) break;
+  }
+  if (ids.length === 0) return NextResponse.json({ error: "Aucune question disponible pour cette sélection." }, { status: 404 });
   const [t] = await db
     .insert(qcmTentatives)
     .values({
       userId: user.id,
-      titre: matiere === "toutes" ? "Examen blanc" : `Examen blanc - ${matiere}`,
-      matiere: matiere === "toutes" ? "" : matiere,
+      titre: toutes ? "Examen blanc" : `Examen blanc - ${matiere}`,
+      matiere: toutes ? "" : matiere,
       questionIds: ids,
       surveille: false,
       limiteAt: new Date(Date.now() + duree * 60_000),

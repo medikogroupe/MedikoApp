@@ -67,6 +67,7 @@ export default async function QcmSurveillePage({ params }: { params: Promise<{ i
           filigrane={`${user.nomWhatsapp} ${user.numeroWhatsapp}`}
           antiTriche={session.antiTriche}
           ferme={ferme}
+          peutReviser={ferme || etat === "TERMINE"}
         />
       )}
     </PageShell>

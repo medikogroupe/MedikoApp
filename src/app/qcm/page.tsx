@@ -6,7 +6,6 @@ import { Bell, Clock, Info, Loader2, Play, ShieldCheck } from "lucide-react";
 import PageShell from "@/components/PageShell";
 import QcmRunner from "@/components/QcmRunner";
 import type { Charge } from "@/components/qcm/types";
-import { MATIERES } from "@/lib/constants";
 
 type Session = {
   id: string;
@@ -19,6 +18,8 @@ type Session = {
   ouvert: boolean;
   tentative: { id: string; statut: string; noteSur20: number } | null;
 };
+
+type MatiereDispo = { nom: string; semestre: number | null; total: number };
 
 type Resultat = {
   id: string;
@@ -36,10 +37,13 @@ export default function QcmPage() {
   const [erreur, setErreur] = useState("");
   const [sessions, setSessions] = useState<Session[]>([]);
   const [resultats, setResultats] = useState<Resultat[]>([]);
+  const [matieresDispo, setMatieresDispo] = useState<MatiereDispo[] | null>(null);
   const [loading, setLoading] = useState(false);
 
   const loadMeta = useCallback(async () => {
-    const [s, r] = await Promise.all([fetch("/api/qcm/surveille"), fetch("/api/qcm/resultats")]);
+    const [s, r, m] = await Promise.all([fetch("/api/qcm/surveille"), fetch("/api/qcm/resultats"), fetch("/api/qcm/matieres")]);
+    if (m.ok) setMatieresDispo((await m.json()).matieres ?? []);
+    else setMatieresDispo([]);
     if (s.ok) setSessions((await s.json()).sessions ?? []);
     if (r.ok) setResultats((await r.json()).resultats ?? []);
   }, []);
@@ -60,6 +64,16 @@ export default function QcmPage() {
       pourcentage: v.total ? Math.round((v.score / v.total) * 100) : 0,
     }));
   }, [resultats]);
+
+  const totalDispo = (matieresDispo ?? []).reduce((s, m) => s + m.total, 0);
+  const groupes = useMemo(() => {
+    const parSemestre = new Map<string, MatiereDispo[]>();
+    (matieresDispo ?? []).forEach((m) => {
+      const titre = m.semestre ? `Semestre ${m.semestre}` : "Autres matières";
+      parSemestre.set(titre, [...(parSemestre.get(titre) ?? []), m]);
+    });
+    return Array.from(parSemestre.entries()).map(([titre, liste]) => ({ titre, matieres: liste }));
+  }, [matieresDispo]);
 
   async function demarrer() {
     setLoading(true);
@@ -91,10 +105,16 @@ export default function QcmPage() {
         <div className="mt-3 grid grid-cols-3 gap-3">
           <div>
             <label className="mp-label">Matière</label>
-            <select className="mp-input" value={matiere} onChange={(e) => setMatiere(e.target.value)}>
-              <option value="toutes">Toutes</option>
-              {MATIERES.map((m) => (
-                <option key={m}>{m}</option>
+            <select className="mp-input" value={matiere} onChange={(e) => setMatiere(e.target.value)} disabled={!matieresDispo || matieresDispo.length === 0}>
+              <option value="toutes">Toutes ({totalDispo})</option>
+              {groupes.map((g) => (
+                <optgroup key={g.titre} label={g.titre}>
+                  {g.matieres.map((m) => (
+                    <option key={m.nom} value={m.nom}>
+                      {m.nom} ({m.total})
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </div>
@@ -107,9 +127,12 @@ export default function QcmPage() {
             <input className="mp-input" inputMode="numeric" value={duree} onChange={(e) => setDuree(e.target.value)} />
           </div>
         </div>
-        <button type="button" className="mp-btn-yellow mt-4" onClick={demarrer} disabled={loading}>
+        <button type="button" className="mp-btn-yellow mt-4" onClick={demarrer} disabled={loading || !matieresDispo || matieresDispo.length === 0}>
           {loading ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />} Commencer le QCM
         </button>
+        {matieresDispo && matieresDispo.length === 0 ? (
+          <p className="mt-2 text-xs text-mp-grey">Aucune matière avec des questions n&apos;est disponible pour votre filière pour le moment.</p>
+        ) : null}
         {erreur ? <p className="mt-2 text-xs font-semibold text-red-700">{erreur}</p> : null}
       </section>
 
@@ -136,11 +159,9 @@ export default function QcmPage() {
                     <Link href={`/qcm/surveille/${s.id}`} className="flex min-h-[44px] items-center rounded-lg bg-mp-bg px-3 text-xs font-bold text-mp-blue">
                       Ma note : {String(s.tentative.noteSur20).replace(".", ",")}/20
                     </Link>
-                    {s.statut !== "ACTIF" ? (
-                      <Link href={`/qcm/surveille/${s.id}`} className="flex min-h-[44px] items-center px-3 text-xs font-bold text-mp-blue">
-                        Refaire pour réviser
-                      </Link>
-                    ) : null}
+                    <Link href={`/qcm/surveille/${s.id}`} className="flex min-h-[44px] items-center px-3 text-xs font-bold text-mp-blue">
+                      Corrigé et révision
+                    </Link>
                   </div>
                 ) : s.ouvert ? (
                   <Link href={`/qcm/surveille/${s.id}`} className="flex min-h-[44px] items-center rounded-lg bg-mp-yellow px-3 text-xs font-bold uppercase">
@@ -184,7 +205,7 @@ export default function QcmPage() {
         <Info size={18} className="mt-0.5 text-mp-blue" />
         <p className="text-xs text-mp-grey">
           Contenu vérifié par l&apos;équipe pédagogique MEDIKO+. Les sessions surveillées n&apos;autorisent
-          qu&apos;une seule tentative pour la note. Une fois le devoir clôturé, vous pouvez le refaire autant de fois que vous voulez pour réviser.
+          qu&apos;une seule tentative pour la note. Dès que vous avez rendu votre copie, vous voyez la correction et vous pouvez refaire le devoir autant de fois que vous voulez pour réviser.
         </p>
       </section>
 

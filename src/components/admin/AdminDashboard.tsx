@@ -1,5 +1,7 @@
 "use client";
 import AdminPdf from "@/components/admin/AdminPdf";
+import AdminMatieres from "@/components/admin/AdminMatieres";
+import ChargeurMatieres from "@/components/admin/ChargeurMatieres";
 import AdminQuestions from "@/components/admin/AdminQuestions";
 import AdminParametres from "@/components/admin/AdminParametres";
 import AdminCasCliniques from "@/components/admin/AdminCasCliniques";
@@ -94,6 +96,7 @@ const ONGLETS = [
   { id: "comptes", label: "Comptes" },
   { id: "packs", label: "Packs & paiements" },
   { id: "uploads", label: "Validation uploads" },
+  { id: "matieres", label: "Matières" },
   { id: "banque", label: "Banque de questions" },
   { id: "qcm", label: "Devoirs" },
   { id: "pdf", label: "Cours PDF" },
@@ -684,9 +687,18 @@ export default function AdminDashboard() {
         </section>
       ) : null}
 
-      {onglet === "banque" ? <QuestionBank /> : null}
+      {onglet === "matieres" ? <AdminMatieres /> : null}
+      {onglet === "banque" ? (
+        <ChargeurMatieres>
+          <QuestionBank />
+        </ChargeurMatieres>
+      ) : null}
 
-      {onglet === "qcm" ? <Questionnaires /> : null}
+      {onglet === "qcm" ? (
+        <ChargeurMatieres>
+          <Questionnaires />
+        </ChargeurMatieres>
+      ) : null}
       {onglet === "pdf" ? <AdminPdf /> : null}
       {onglet === "questions" ? <AdminQuestions /> : null}
       {onglet === "parametres" ? <AdminParametres /> : null}

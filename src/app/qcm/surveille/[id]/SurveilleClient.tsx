@@ -19,6 +19,7 @@ export default function SurveilleClient({
   filigrane,
   antiTriche = false,
   ferme = false,
+  peutReviser = false,
 }: {
   sessionId: string;
   dureeMinutes: number;
@@ -30,6 +31,7 @@ export default function SurveilleClient({
   filigrane: string;
   antiTriche?: boolean;
   ferme?: boolean;
+  peutReviser?: boolean;
 }) {
   const [charge, setCharge] = useState<Charge | null>(null);
   const [correction, setCorrection] = useState<ResultatFinal | null>(null);
@@ -90,28 +92,19 @@ export default function SurveilleClient({
     setChargement(false);
   }
 
-  const blocRevision = (
+  const blocRevision = peutReviser ? (
     <section className="mp-card mt-4 p-4">
       <h2 className="text-sm font-bold">Réviser ce devoir</h2>
-      {ferme ? (
-        <>
-          <p className="mt-1 text-xs text-mp-grey">
-            Refaites ce devoir autant de fois que vous voulez pour vous exercer. Les questions sont mélangées et la correction
-            s&apos;affiche à la fin. Une révision ne modifie pas votre note officielle et n&apos;est pas comptée dans les résultats du devoir.
-          </p>
-          {erreur ? <p className="mt-2 text-xs font-semibold text-red-700">{erreur}</p> : null}
-          <button type="button" className="mp-btn-yellow mt-3" onClick={reviser} disabled={chargement}>
-            {chargement ? <Loader2 size={16} className="animate-spin" /> : <RotateCcw size={16} />} Refaire pour réviser
-          </button>
-        </>
-      ) : (
-        <p className="mt-1 text-xs text-mp-grey">
-          La révision sera disponible quand l&apos;enseignant aura clôturé ce devoir, pour ne pas donner les réponses à ceux qui
-          composent encore.
-        </p>
-      )}
+      <p className="mt-1 text-xs text-mp-grey">
+        Refaites ce devoir autant de fois que vous voulez pour vous exercer. Les questions sont mélangées et la correction
+        s&apos;affiche à la fin. Une révision ne modifie pas votre note officielle et n&apos;est pas comptée dans les résultats du devoir.
+      </p>
+      {erreur ? <p className="mt-2 text-xs font-semibold text-red-700">{erreur}</p> : null}
+      <button type="button" className="mp-btn-yellow mt-3" onClick={reviser} disabled={chargement}>
+        {chargement ? <Loader2 size={16} className="animate-spin" /> : <RotateCcw size={16} />} Refaire pour réviser
+      </button>
     </section>
-  );
+  ) : null;
 
   return (
     <div ref={conteneur} className="mp-plein bg-mp-bg">
@@ -152,7 +145,7 @@ export default function SurveilleClient({
             {antiTriche ? (
               <li>Un filigrane (votre nom et un avis de contrôle) est affiché sur tout le sujet : toute capture d&apos;écran est traçable à votre nom. Le copier-coller est désactivé.</li>
             ) : null}
-            <li>Votre note s&apos;affiche dès que vous avez rendu votre copie. La correction détaillée est publiée à la clôture du devoir.</li>
+            <li>Votre note et la correction détaillée s&apos;affichent dès que vous avez rendu votre copie. Vous pourrez ensuite refaire le devoir pour vous exercer.</li>
             <li>
               Durée : {dureeMinutes} minutes · {nbQuestions} questions. Votre nom est affiché en filigrane sur chaque
               écran.
