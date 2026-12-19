@@ -3,14 +3,42 @@ import { db } from "@/db";
 import { qcm, qcmAdmin, qcmImages } from "@/db/schema";
 import { isAdmin } from "@/lib/auth";
 import { FILIERES } from "@/lib/constants";
+import { normaliserDevoir } from "@/lib/import-devoir";
 import { validerQuestion } from "@/lib/qcm";
 
-/** Importe un devoir exporte (format mediko-devoir-v1). Le devoir est cree clotur\u00e9. */
+/**
+ * Importe un devoir. Deux formats acceptés :
+ * - l'export de MEDIKO+ (format « mediko-devoir-v1 »), traité comme avant ;
+ * - n'importe quel JSON ayant un titre et des questions (question, options, bonne réponse, explication),
+ *   même s'il n'a pas été exporté depuis MEDIKO+. Les questions restent propres au devoir (hors banque).
+ * Le devoir est créé clôturé : l'admin le relit, le modifie si besoin, puis le réactive.
+ * En-tête optionnel « x-nom-fichier » : sert de titre quand le fichier n'en contient pas.
+ */
 export async function POST(request: Request) {
-  if (!(await isAdmin())) return NextResponse.json({ error: "Non autoris\u00e9" }, { status: 401 });
-  const b = await request.json().catch(() => null);
-  if (!b || b.format !== "mediko-devoir-v1" || !Array.isArray(b.questions)) {
-    return NextResponse.json({ error: "Fichier non reconnu : utilisez un devoir export\u00e9 depuis MEDIKO+." }, { status: 400 });
+  if (!(await isAdmin())) return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
+  let b = await request.json().catch(() => null);
+  if (b === null || typeof b !== "object") {
+    return NextResponse.json({ error: "Ce fichier n'est pas un JSON valide." }, { status: 400 });
+  }
+
+  let avertissements: string[] = [];
+  if (b.format !== "mediko-devoir-v1") {
+    let nomFichier = "";
+    try {
+      nomFichier = decodeURIComponent(request.headers.get("x-nom-fichier") ?? "");
+    } catch {
+      nomFichier = "";
+    }
+    try {
+      const n = normaliserDevoir(b, nomFichier);
+      avertissements = n.avertissements;
+      b = n;
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : "Fichier non reconnu." }, { status: 400 });
+    }
+  }
+  if (!b || !Array.isArray(b.questions)) {
+    return NextResponse.json({ error: "Fichier non reconnu : il doit contenir un titre et une liste de questions." }, { status: 400 });
   }
   if (b.questions.length === 0 || b.questions.length > 300) {
     return NextResponse.json({ error: "Un devoir doit contenir entre 1 et 300 questions." }, { status: 400 });
@@ -18,14 +46,20 @@ export async function POST(request: Request) {
   const d = b.devoir ?? {};
   const moduleDefaut = String(d.module ?? "").trim();
 
-  // 1) Verification de toutes les questions avant d'ecrire quoi que ce soit.
+  // 1) Vérification de toutes les questions avant d'écrire quoi que ce soit.
   try {
-    b.questions.forEach((q: Record<string, unknown>) => validerQuestion({ ...q, matiere: q.matiere || moduleDefaut }));
+    b.questions.forEach((q: Record<string, unknown>, i: number) => {
+      try {
+        validerQuestion({ ...q, matiere: q.matiere || moduleDefaut });
+      } catch (e) {
+        throw new Error(`Question ${i + 1} : ${e instanceof Error ? e.message : "invalide."}`);
+      }
+    });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "Question invalide." }, { status: 400 });
   }
 
-  // 2) Images : copiees avec de nouveaux identifiants.
+  // 2) Images : copiées avec de nouveaux identifiants.
   const nouvellesImages = new Map<string, string>();
   for (const img of Array.isArray(b.images) ? b.images.slice(0, 600) : []) {
     if (!img || typeof img.id !== "string" || typeof img.mime !== "string" || typeof img.contenu !== "string") continue;
@@ -46,7 +80,7 @@ export async function POST(request: Request) {
   const crees = await db.insert(qcm).values(valides).returning({ id: qcm.id });
   const ids = crees.map((r) => r.id);
 
-  // 4) Sections et devoir (clotur\u00e9).
+  // 4) Sections et devoir (clôturé).
   const sectionsIn = Array.isArray(b.sections) ? b.sections : [];
   const sections =
     sectionsIn.length > 0
@@ -66,7 +100,7 @@ export async function POST(request: Request) {
   const [row] = await db
     .insert(qcmAdmin)
     .values({
-      titre: String(d.titre || "Devoir import\u00e9").slice(0, 120),
+      titre: String(d.titre || "Devoir importé").slice(0, 120),
       module: moduleDefaut || String(valides[0].matiere),
       dureeMinutes: Math.min(Math.max(Number(d.dureeMinutes) || 30, 1), 300),
       nbQuestions: ids.length,
@@ -81,5 +115,5 @@ export async function POST(request: Request) {
       sections,
     })
     .returning();
-  return NextResponse.json({ session: row, nbQuestions: ids.length });
+  return NextResponse.json({ session: row, nbQuestions: ids.length, titre: row.titre, avertissements });
 }

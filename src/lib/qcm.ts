@@ -8,7 +8,7 @@ export type ModeNotation = "TOUT_OU_RIEN" | "PARTIEL";
 
 export const TYPES_QUESTION: { value: TypeQuestion; label: string; aide: string }[] = [
   { value: "QCU", label: "QCU - une seule bonne réponse", aide: "L'étudiant coche 1 réponse." },
-  { value: "QCD", label: "QCD - Vrai / Faux", aide: "Une seule r\u00e9ponse (vrai ou faux), ou aucune." },
+  { value: "QCD", label: "QCD - Vrai / Faux", aide: "Une seule réponse (vrai ou faux), ou aucune." },
   { value: "QCM", label: "QCM - choix multiple", aide: "1 à plusieurs bonnes réponses." },
 ];
 
